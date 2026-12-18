@@ -1,0 +1,277 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://sample/main.gd" id="1"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("1")
+
+[node name="Status" type="Label" parent="."]
+offset_left = 20.0
+offset_top = 15.0
+offset_right = 320.0
+offset_bottom = 50.0
+unique_name_in_owner = true
+text = "Ready"
+
+[node name="Click" type="Button" parent="."]
+toggle_mode = true
+offset_left = 20.0
+offset_top = 60.0
+offset_right = 170.0
+offset_bottom = 100.0
+text = "Count"
+
+
+[node name="Disabled" type="Button" parent="."]
+offset_left = 190.0
+offset_top = 60.0
+offset_right = 340.0
+offset_bottom = 100.0
+text = "Disabled"
+disabled = true
+
+[node name="Covered" type="Button" parent="."]
+offset_left = 360.0
+offset_top = 60.0
+offset_right = 510.0
+offset_bottom = 100.0
+text = "Covered"
+
+
+[node name="Hidden" type="Button" parent="."]
+offset_left = 530.0
+offset_top = 60.0
+offset_right = 680.0
+offset_bottom = 100.0
+text = "Hidden"
+visible = false
+
+[node name="DuplicateOne" type="Button" parent="."]
+offset_left = 20.0
+offset_top = 110.0
+offset_right = 170.0
+offset_bottom = 150.0
+text = "Duplicate"
+
+
+[node name="DuplicateTwo" type="Button" parent="."]
+offset_left = 190.0
+offset_top = 110.0
+offset_right = 340.0
+offset_bottom = 150.0
+text = "Duplicate"
+
+
+[node name="Pause" type="Button" parent="."]
+offset_left = 360.0
+offset_top = 110.0
+offset_right = 510.0
+offset_bottom = 150.0
+text = "Pause"
+
+
+[node name="Freeze" type="Button" parent="."]
+offset_left = 530.0
+offset_top = 110.0
+offset_right = 680.0
+offset_bottom = 150.0
+text = "Freeze"
+
+
+[node name="Animate" type="Button" parent="."]
+offset_left = 20.0
+offset_top = 160.0
+offset_right = 170.0
+offset_bottom = 200.0
+text = "Animate"
+
+
+[node name="Error" type="Button" parent="."]
+offset_left = 190.0
+offset_top = 160.0
+offset_right = 340.0
+offset_bottom = 200.0
+text = "Error"
+
+
+[node name="DialogButton" type="Button" parent="."]
+offset_left = 360.0
+offset_top = 160.0
+offset_right = 510.0
+offset_bottom = 200.0
+text = "Dialog"
+
+
+[node name="Switch" type="Button" parent="."]
+offset_left = 530.0
+offset_top = 160.0
+offset_right = 680.0
+offset_bottom = 200.0
+text = "Switch"
+
+
+[node name="Destroy" type="Button" parent="."]
+offset_left = 700.0
+offset_top = 160.0
+offset_right = 850.0
+offset_bottom = 200.0
+text = "Destroy"
+
+
+[node name="Cover" type="Panel" parent="."]
+offset_left = 360.0
+offset_top = 60.0
+offset_right = 510.0
+offset_bottom = 100.0
+
+
+[node name="Input" type="LineEdit" parent="."]
+offset_left = 20.0
+offset_top = 220.0
+offset_right = 300.0
+offset_bottom = 260.0
+text = "hello"
+
+[node name="Secret" type="LineEdit" parent="."]
+offset_left = 320.0
+offset_top = 220.0
+offset_right = 600.0
+offset_bottom = 260.0
+text = "password-never-show"
+secret = true
+
+[node name="Slider" type="HSlider" parent="."]
+offset_left = 20.0
+offset_top = 280.0
+offset_right = 300.0
+offset_bottom = 320.0
+min_value = 0.0
+max_value = 100.0
+value = 20.0
+
+[node name="Choices" type="OptionButton" parent="."]
+offset_left = 320.0
+offset_top = 280.0
+offset_right = 520.0
+offset_bottom = 320.0
+item_count = 2
+selected = 0
+popup/item_0/text = "First"
+popup/item_0/id = 0
+popup/item_1/text = "Second"
+popup/item_1/id = 1
+
+[node name="Tabs" type="TabBar" parent="."]
+offset_left = 540.0
+offset_top = 280.0
+offset_right = 840.0
+offset_bottom = 320.0
+tab_count = 2
+tab_0/title = "One"
+tab_1/title = "Two"
+
+[node name="Moving" type="Label" parent="."]
+offset_left = 20.0
+offset_top = 340.0
+offset_right = 320.0
+offset_bottom = 375.0
+unique_name_in_owner = true
+text = "Stopped"
+
+[node name="Scroll" type="ScrollContainer" parent="."]
+offset_left = 20.0
+offset_top = 400.0
+offset_right = 320.0
+offset_bottom = 560.0
+
+
+[node name="Rows" type="VBoxContainer" parent="Scroll"]
+layout_mode = 2
+
+[node name="Row0" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 0"
+
+[node name="Row1" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 1"
+
+[node name="Row2" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 2"
+
+[node name="Row3" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 3"
+
+[node name="Row4" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 4"
+
+[node name="Row5" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 5"
+
+[node name="Row6" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 6"
+
+[node name="Row7" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 7"
+
+[node name="Row8" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 8"
+
+[node name="Row9" type="Button" parent="Scroll/Rows"]
+custom_minimum_size = Vector2(250, 40)
+layout_mode = 2
+text = "Row 9"
+
+[node name="Dialog" type="ConfirmationDialog" parent="."]
+unique_name_in_owner = true
+title = "Confirm"
+size = Vector2i(300, 150)
+exclusive = true
+dialog_text = "Continue?"
+
+[connection signal="pressed" from="Click" to="." method="_on_count"]
+
+[connection signal="pressed" from="Disabled" to="." method="_on_count"]
+
+[connection signal="pressed" from="Covered" to="." method="_on_count"]
+
+[connection signal="pressed" from="Hidden" to="." method="_on_count"]
+
+[connection signal="pressed" from="DuplicateOne" to="." method="_on_count"]
+
+[connection signal="pressed" from="DuplicateTwo" to="." method="_on_count"]
+
+[connection signal="pressed" from="Pause" to="." method="_on_pause"]
+
+[connection signal="pressed" from="Freeze" to="." method="_on_freeze"]
+
+[connection signal="pressed" from="Animate" to="." method="_on_animate"]
+
+[connection signal="pressed" from="Error" to="." method="_on_error"]
+
+[connection signal="pressed" from="DialogButton" to="." method="_on_dialog"]
+
+[connection signal="pressed" from="Switch" to="." method="_on_switch"]
+
+[connection signal="pressed" from="Destroy" to="." method="_on_destroy"]

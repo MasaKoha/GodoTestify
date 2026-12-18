@@ -1,17 +1,16 @@
 # GodoTestify 設計書
 
 AI エージェントが Godot のゲームを実際に動かし、画面を文字で読み、操作し、期待どおりかを判定するための道具。
-UniTestify（Unity）、Avalon（Avalonia）、Vertex（Web）の Godot 版。
+UniTestify（Unity）、Vertex（Web）の Godot 版。
 
 ## 決定事項（2026-12-19）
 
 | 項目 | 決定 | 理由 |
 |---|---|---|
 | 形 | `addons/godotestify/` の GDScript アドオン | GDScript のゲームと C# のゲームの両方に、同じものを置くだけで使える |
-| 対象 | Godot 4.7 以降。画面は `Control`（UI） | 利用先が 4.7（Questa-godot）と 4.8 .NET 版（Baseball-sim）。2D / 3D のノードは最初の版では扱わない |
+| 対象 | Godot 4.7 以降。画面は `Control`（UI） | GDScript と .NET のゲームに対応する。2D / 3D のノードは最初の版では扱わない |
 | 接続 | ファイルのメールボックス。要求と応答の形は UniTestify と同じ | 通信を制限されたサンドボックスからも使える。既にある使い方を覚え直さなくてよい |
 | MCP サーバー | `tools/godotestify_mcp.py`（stdio、Python の標準ライブラリだけ） | 利用側でビルドもパッケージの導入も要らない |
-| 出所 | Indigo の `debug/debug_mailbox.gd` と `ui_observer.gd` の考え方を引き継いで書き直す | 共通基盤の一部だったものを独立させる。Indigo への依存は持たない |
 | テスト | 見本のゲームを起動し、メールボックス経由で確かめる結合テスト（`unittest`） | 利用者と同じ経路を通る。テスト用ライブラリが要らない |
 
 最初の版に入れないもの: 回帰シナリオの保存と再生、操作の記録、録画、例外時の自動保存、実機（Android / iOS）。必要になった時点で足す。
@@ -23,8 +22,10 @@ UniTestify（Unity）、Avalon（Avalonia）、Vertex（Web）の Godot 版。
 1. デバッグビルドである（`OS.is_debug_build()`）
 2. 起動時にメールボックスのフォルダに `.enabled` がある
 
+窓を開かない起動では、画面の比率を `keep` にしてプロジェクトの基準の大きさに合わせる。窓が無いと解像度の指定が効かず、`expand` のままでは画面が正方形になるため。
+
 メールボックスの場所は、環境変数 `GODOTESTIFY_MAILBOX`、無ければ `<プロジェクト>/DebugOutput/agent-mailbox/`。
-`DebugOutput/` には `.gdignore` を置き、撮った画像を Godot が取り込まないようにする。
+メールボックスと `DebugOutput/` には `.gdignore` を置き、撮った画像を Godot が取り込まないようにする。
 
 ## 利用側での入れ方
 
@@ -42,7 +43,7 @@ GodoTestify.register_state("match.seed", func() -> int: return seed)
 GetNode("/root/GodoTestify").Call("register_state", "match.seed", Callable.From(() => seed));
 ```
 
-同じ名前で登録し直すと置き換わる。登録元のオブジェクトが消えた値は、呼ばずに取り除く。
+同じ名前で登録し直すと置き換わる。登録元のオブジェクトが消えた値は、呼ばずに取り除く。Callable の実行時エラーが起きても応答し、次の要求を処理する。
 
 ## 観測テキスト
 
@@ -67,7 +68,7 @@ state: match.seed=1
 
 ## op
 
-要求は `req-<id>.json` = `{"op": "...", "args": "<JSON の文字列>"}`、応答は `res-<id>.json`。どちらも同じフォルダの一時ファイルから名前を変えて置く。要求は 1 件ずつ処理する。
+要求は `req-<id>.json` = `{"op": "...", "args": "<JSON の文字列>"}`、応答は `res-<id>.json`。どちらも同じフォルダの一時ファイルから名前を変えて置く。要求は 1 件ずつ処理する。起動時には前回の `req-*.json` / `res-*.json` / `*.tmp` を削除する。クライアントも時間切れで未処理の自分の要求を削除する。
 
 応答の共通項目: `ok`、`op`、`message`（失敗の理由と次の手）、`elapsedMs`。観測を返すものは `text`、撮影を伴うものは `path` / `width` / `height` / `blank`。
 
@@ -75,15 +76,17 @@ state: match.seed=1
 |---|---|---|
 | `ping` | | プロジェクト名、シーン、Godot の版、プロトコルの版、ヘッドレスか |
 | `ops` | | 使える op の一覧 |
-| `observe` | `scope`（visible / all）、`diffOnly`、`capture` | 観測テキスト。`diffOnly` は前回の観測から増えた行と消えた行だけ |
+| `observe` | `scope`（visible / all）、`diffOnly`、`capture`（bool） | 観測テキスト。`diffOnly` は前回の観測から増えた行と消えた行だけ |
 | `find` | `label`、`kind`、`scope` | 表示文字の部分一致と型名で探す |
 | `act` | `action` か `steps[]`、`expect[]`、`settleMs`（150）、`settleTimeoutMs`（2000）、`readyTimeoutMs`（5000）、`capture` | 操作する。準備待ち → 操作 → 落ち着き待ち → 判定 → 観測 |
 | `wait` | `expect[]`、`timeoutMs`（5000） | 条件がそろうまで待つ |
-| `capture` | `name` | 画面を PNG で保存する。ヘッドレスでは失敗を返す |
+| `capture` | `name` | 2 フレームの描画を待ち、メールボックス内の `shots/` に PNG で保存する。縮小画像がほぼ 1 色なら `blank=true`。ヘッドレスでは失敗を返す |
 | `logs` | `count`（40）、`level`（all / error） | `print` とエラーの末尾。`Logger` で受け取る |
-| `audit` | | 文字のはみ出し、画面外、文字どうしの重なり |
+| `audit` | | 文字のはみ出し、画面外、文字どうしの重なり（ラベルの枠ではなく、文字が描かれる範囲で比べる） |
 
 知らない op、知らない引数のキー、型の違う値は、黙って無視せずに失敗を返す。
+
+`capture` 引数は bool。撮影名を指定する場合は `capture` op の `name` を使う。
 
 ### 操作（`action`）
 
@@ -96,17 +99,19 @@ state: match.seed=1
 | `{"hover": "..."}` | ポインターを乗せる |
 | `{"drag": {"from": ..., "to": ..., "ms": 200}}` | 要素か座標の間を引く |
 | `{"text": "文字", "target": "..."}` | 入力欄の中身を入れ替える。`append` で末尾に足す |
-| `{"key": "Enter"}` | キーを押して離す。`Ctrl+S` の形も受ける |
+| `{"key": "Enter"}` | キーを押して離す。`Ctrl+S` の形も受ける。`physical_keycode` も設定する |
 | `{"input": "ui_accept", "ms": 0}` | 入力アクションを押して離す。`ms` の間は押し続ける |
 | `{"focus": "..."}` | フォーカスを移す |
-| `{"scroll": "...", "y": 3}` | ホイールを回す |
+| `{"scroll": "...", "y": 3}` | ホイールを回す。`y` は符号付きで正数が下、負数が上 |
 | `{"scrollTo": "..."}` | 要素が見える位置まで親を動かす |
 | `{"select": "...", "item": "..."}` | 選択肢を表示文字で選ぶ |
 | `{"set": "...", "value": 40}` | `Range` の値を変える |
 
 - **準備待ち**: 要素が 1 つに決まり、見えていて、有効で、切り抜かれず、覆われていない状態まで待つ。時間切れのときは操作せず、どの条件が欠けたかを返す
+- `click` / `hover` / `scroll` は、中心へポインターを動かし、実際のホバー対象が対象自身か子孫であることを確かめる。違う場合は押さず、実際の経路を理由に返す
+- 順序は `CanvasLayer.layer` を優先し、同じ層では木の後ろを前とする。`z_index` は使わない。位置には CanvasLayer や Camera2D の変換も含める
 - **押す操作は実際の入力を送る。** `pressed` シグナルを直接発火しない。覆われているボタンや、入力を受けない要素を押せたことにしないため
-- 合成した入力は `Viewport.push_input` で渡す。窓が無くても届き、実物のマウスが動いても取り消されない（`Input.parse_input_event` のタッチは、Baseball-sim の検査でヘッドレスのとき 1 回も届かなかった）。押すと離すは同じフレームで送る
+- 合成した入力は `Viewport.push_input` で渡す。窓が無くても届き、実物のマウスが動いても取り消されない。押すと離すは同じフレームで送る
 - `input` だけは `Input.action_press` も使い、`Input.is_action_pressed` を読むゲームにも届くようにする
 - **落ち着き待ち**: 観測の中身と要素の位置が `settleMs` の間変わらなければ落ち着いたとみなす。自動で動き続ける画面では `settleTimeoutMs` で切り上げ、`settled: false` を返す。これは失敗にしない
 - ゲームが `get_tree().paused` で止まっていても動く。`Engine.time_scale` に影響されない実時間で待つ
@@ -143,7 +148,11 @@ MCP のツールは op と 1 対 1。加えて、ゲームの起動と終了を�
 
 - `capture` と、`capture` を付けた `observe` / `act` は、保存先の経路に加えて画像そのものを返す
 - プロジェクトの場所は `--project`、Godot の場所は `--godot` か環境変数 `GODOT`
-- サーバーが終わるときは、自分が起動したゲームも止める
+- `game_start.headless` の既定値は true。窓を開く場合は false を明示する。撮影には窓あり起動が必要
+- 起動準備は各 `.csproj` の `dotnet build`、その後に必要なら `--headless --path <project> --import` の順。成否は終了コードで判断する
+- op の前に 3 秒の ping で確認し、応答がなければ `game_start` を促す。自分が起動したゲームが終了したらログの末尾を付けて失敗する。待ち時間の上限は引数の待ち時間の合計に余裕を加える
+- MCP の対応版は 2024-11-05、2025-03-26、2025-06-18、2025-11-25
+- サーバーが終わるときは、自分が起動したゲームも止める。`game_stop` と終了時には自分で作った `.enabled` を削除し、元からあったものは残す
 - 標準出力には MCP の応答以外を書かない
 
 ## 構成
@@ -165,6 +174,7 @@ project.godot                   見本を動かすためのプロジェクト
 ```
 
 - `class_name` は利用側の全体の名前に混ざるので、使うときは `GodoTestify` を頭に付ける。付けずに済むものは `preload` で参照する
+- JSON の要求・応答と登録 state の値は境界で Dictionary / Variant として扱う。検証済みの action と expect は型付きの値へ変換してから実行層へ渡す
 - 利用側の警告設定が厳しくても通るように、型の警告をすべてエラーにした状態で書く
 
 ## 検証
@@ -174,3 +184,4 @@ project.godot                   見本を動かすためのプロジェクト
 1. 4.7 と 4.8 での構文検査、`gdformat --check`、`gdlint`
 2. 見本のゲームを 4.7 と 4.8 で起動した結合テスト（ヘッドレス）
 3. MCP サーバーへ実際に JSON-RPC を流すテスト
+

@@ -1,0 +1,7 @@
+.godot/
+DebugOutput/
+__pycache__/
+.DS_Store
+.vscode/
+*.secret.*
+.env

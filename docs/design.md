@@ -1,0 +1,176 @@
+# GodoTestify 設計書
+
+AI エージェントが Godot のゲームを実際に動かし、画面を文字で読み、操作し、期待どおりかを判定するための道具。
+UniTestify（Unity）、Avalon（Avalonia）、Vertex（Web）の Godot 版。
+
+## 決定事項（2026-12-19）
+
+| 項目 | 決定 | 理由 |
+|---|---|---|
+| 形 | `addons/godotestify/` の GDScript アドオン | GDScript のゲームと C# のゲームの両方に、同じものを置くだけで使える |
+| 対象 | Godot 4.7 以降。画面は `Control`（UI） | 利用先が 4.7（Questa-godot）と 4.8 .NET 版（Baseball-sim）。2D / 3D のノードは最初の版では扱わない |
+| 接続 | ファイルのメールボックス。要求と応答の形は UniTestify と同じ | 通信を制限されたサンドボックスからも使える。既にある使い方を覚え直さなくてよい |
+| MCP サーバー | `tools/godotestify_mcp.py`（stdio、Python の標準ライブラリだけ） | 利用側でビルドもパッケージの導入も要らない |
+| 出所 | Indigo の `debug/debug_mailbox.gd` と `ui_observer.gd` の考え方を引き継いで書き直す | 共通基盤の一部だったものを独立させる。Indigo への依存は持たない |
+| テスト | 見本のゲームを起動し、メールボックス経由で確かめる結合テスト（`unittest`） | 利用者と同じ経路を通る。テスト用ライブラリが要らない |
+
+最初の版に入れないもの: 回帰シナリオの保存と再生、操作の記録、録画、例外時の自動保存、実機（Android / iOS）。必要になった時点で足す。
+
+## 動く条件
+
+次の両方を満たすときだけ動く。片方でも欠けたら、自動読み込みされたノードは何も監視しない。
+
+1. デバッグビルドである（`OS.is_debug_build()`）
+2. 起動時にメールボックスのフォルダに `.enabled` がある
+
+メールボックスの場所は、環境変数 `GODOTESTIFY_MAILBOX`、無ければ `<プロジェクト>/DebugOutput/agent-mailbox/`。
+`DebugOutput/` には `.gdignore` を置き、撮った画像を Godot が取り込まないようにする。
+
+## 利用側での入れ方
+
+1. `addons/godotestify/` を写す
+2. プロジェクト設定でプラグインを有効にする。自動読み込み `GodoTestify` が登録される
+3. `DebugOutput/` を `.gitignore` に足す
+
+画面に出ていない値を観測に載せたいときは、ゲーム側で登録する。
+
+```gdscript
+GodoTestify.register_state("match.seed", func() -> int: return seed)
+```
+
+```csharp
+GetNode("/root/GodoTestify").Call("register_state", "match.seed", Callable.From(() => seed));
+```
+
+同じ名前で登録し直すと置き換わる。登録元のオブジェクトが消えた値は、呼ばずに取り除く。
+
+## 観測テキスト
+
+```
+scene=MatchScreen size=1920x1080 focus=Controls/Toggle
+[Label] Scoreboard/Inning 「1回表」
+[Button] Controls/Toggle 「一時停止」 *focused
+[Button] Controls/Back 「1打席戻す」 !disabled
+[Button] Menu/Start 「開始」 blocked:Dialog/Panel
+[HSlider] Options/Volume value=40 min=0 max=100
+[Button] List/Row8 「詳細」 [clipped]
+state: match.seed=1
+```
+
+- 1 要素 1 行。対象は、文字のある `Label` / `RichTextLabel`、`BaseButton`、`LineEdit` / `TextEdit`、`Range`（スライダーなど）、`ItemList` / `OptionButton` / `TabBar`、フォーカスを受ける `Control`、`accessibility_name` を持つもの。並べるだけの容器は出さない
+- **要素の指定には、行に出ている経路をそのまま使える。** 経路は、現在のシーンからの相対。シーンの外（自動読み込みや別ウィンドウ）は `/root/` から始まる絶対。末尾の一部（`Toggle`、`Controls/Toggle`）だけでも、1 つに決まれば使える。`label:<文字>` は表示文字で探す（完全一致を優先し、無ければ部分一致）
+- **複数に当たったら、どれかを選ばずに候補を並べて失敗する。** 違うものを押して成功と報告しないため
+- `!disabled`: 無効。`*focused`: フォーカス中。`checked` / `unchecked`: 切り替えボタン。`blocked:<要素>`: 中心が別の要素に覆われている。`[clipped]`: 親の切り抜き範囲か画面の外にある
+- 伏せ字の入力欄（`LineEdit.secret`）は中身を出さず、文字数だけを出す
+- 非表示のものは出さない。`scope=all` のときだけ `hidden` を付けて出す
+- 開いているウィンドウ（ダイアログ、ポップアップ）も出す。他の操作を止めるウィンドウが開いている間、その外の要素は `blocked` になる
+
+## op
+
+要求は `req-<id>.json` = `{"op": "...", "args": "<JSON の文字列>"}`、応答は `res-<id>.json`。どちらも同じフォルダの一時ファイルから名前を変えて置く。要求は 1 件ずつ処理する。
+
+応答の共通項目: `ok`、`op`、`message`（失敗の理由と次の手）、`elapsedMs`。観測を返すものは `text`、撮影を伴うものは `path` / `width` / `height` / `blank`。
+
+| op | 引数 | 内容 |
+|---|---|---|
+| `ping` | | プロジェクト名、シーン、Godot の版、プロトコルの版、ヘッドレスか |
+| `ops` | | 使える op の一覧 |
+| `observe` | `scope`（visible / all）、`diffOnly`、`capture` | 観測テキスト。`diffOnly` は前回の観測から増えた行と消えた行だけ |
+| `find` | `label`、`kind`、`scope` | 表示文字の部分一致と型名で探す |
+| `act` | `action` か `steps[]`、`expect[]`、`settleMs`（150）、`settleTimeoutMs`（2000）、`readyTimeoutMs`（5000）、`capture` | 操作する。準備待ち → 操作 → 落ち着き待ち → 判定 → 観測 |
+| `wait` | `expect[]`、`timeoutMs`（5000） | 条件がそろうまで待つ |
+| `capture` | `name` | 画面を PNG で保存する。ヘッドレスでは失敗を返す |
+| `logs` | `count`（40）、`level`（all / error） | `print` とエラーの末尾。`Logger` で受け取る |
+| `audit` | | 文字のはみ出し、画面外、文字どうしの重なり |
+
+知らない op、知らない引数のキー、型の違う値は、黙って無視せずに失敗を返す。
+
+### 操作（`action`）
+
+1 つの `action` には操作を 1 つだけ書く。
+
+| 書き方 | 内容 |
+|---|---|
+| `{"click": "Controls/Toggle"}` | 要素の中心を押す。`button`（left / right / middle）、`double` を足せる |
+| `{"point": [x, y]}` | 画面の座標を押す |
+| `{"hover": "..."}` | ポインターを乗せる |
+| `{"drag": {"from": ..., "to": ..., "ms": 200}}` | 要素か座標の間を引く |
+| `{"text": "文字", "target": "..."}` | 入力欄の中身を入れ替える。`append` で末尾に足す |
+| `{"key": "Enter"}` | キーを押して離す。`Ctrl+S` の形も受ける |
+| `{"input": "ui_accept", "ms": 0}` | 入力アクションを押して離す。`ms` の間は押し続ける |
+| `{"focus": "..."}` | フォーカスを移す |
+| `{"scroll": "...", "y": 3}` | ホイールを回す |
+| `{"scrollTo": "..."}` | 要素が見える位置まで親を動かす |
+| `{"select": "...", "item": "..."}` | 選択肢を表示文字で選ぶ |
+| `{"set": "...", "value": 40}` | `Range` の値を変える |
+
+- **準備待ち**: 要素が 1 つに決まり、見えていて、有効で、切り抜かれず、覆われていない状態まで待つ。時間切れのときは操作せず、どの条件が欠けたかを返す
+- **押す操作は実際の入力を送る。** `pressed` シグナルを直接発火しない。覆われているボタンや、入力を受けない要素を押せたことにしないため
+- 合成した入力は `Viewport.push_input` で渡す。窓が無くても届き、実物のマウスが動いても取り消されない（`Input.parse_input_event` のタッチは、Baseball-sim の検査でヘッドレスのとき 1 回も届かなかった）。押すと離すは同じフレームで送る
+- `input` だけは `Input.action_press` も使い、`Input.is_action_pressed` を読むゲームにも届くようにする
+- **落ち着き待ち**: 観測の中身と要素の位置が `settleMs` の間変わらなければ落ち着いたとみなす。自動で動き続ける画面では `settleTimeoutMs` で切り上げ、`settled: false` を返す。これは失敗にしない
+- ゲームが `get_tree().paused` で止まっていても動く。`Engine.time_scale` に影響されない実時間で待つ
+
+### 判定（`expect`）
+
+`{"kind": "...", ...}` の配列。どれかが外れたら `ok: false` とし、外れた条件と実際の値を `expectFailures` に入れる。
+
+| kind | 項目 | 内容 |
+|---|---|---|
+| `textVisible` / `textAbsent` | `value` | 見えている要素の文字に含まれる / 含まれない |
+| `exists` / `absent` | `target` | 見えている要素がある / ない |
+| `enabled` / `disabled` / `focused` / `checked` / `unchecked` | `target` | 要素の状態 |
+| `scene` | `value` | 現在のシーンの名前 |
+| `state` | `key`、`op`（eq / ne / lt / le / gt / ge / contains）、`value` | 登録された値 |
+| `changed` | | 操作の前後で観測が変わった |
+| `noError` | | この操作の間にエラーが出ていない |
+| `auditClean` | | 監査の指摘が 0 件 |
+
+## MCP サーバーとクライアント
+
+```
+tools/
+  godotestify_client.py   メールボックスの読み書き。コマンドとしても使う
+  godotestify_mcp.py      stdio の MCP サーバー。クライアントの関数を使う
+```
+
+MCP のツールは op と 1 対 1。加えて、ゲームの起動と終了を受け持つ。
+
+| ツール | 内容 |
+|---|---|
+| `game_start` | `.enabled` を置き、C# のプロジェクトならビルドし、Godot を起動して `ping` が通るまで待つ。`headless`、`scene`、`resolution` を選べる |
+| `game_stop` | このサーバーが起動したゲームだけを止める。人が起動したゲームには触らない |
+
+- `capture` と、`capture` を付けた `observe` / `act` は、保存先の経路に加えて画像そのものを返す
+- プロジェクトの場所は `--project`、Godot の場所は `--godot` か環境変数 `GODOT`
+- サーバーが終わるときは、自分が起動したゲームも止める
+- 標準出力には MCP の応答以外を書かない
+
+## 構成
+
+```
+addons/godotestify/
+  plugin.cfg / plugin.gd        自動読み込みの登録と解除だけ
+  godotestify.gd                自動読み込みされる入口。動く条件の判定、register_state、組み立て
+  mailbox/                      要求の検出、応答の公開
+  commands/                     op ごとのクラスと振り分け、引数の検査
+  observation/                  要素の列挙、行の組み立て、指定の解決、覆われているかの判定
+  actions/                      準備待ち、入力の送信、落ち着き待ち
+  expectations/                 判定
+  diagnostics/                  ログの受け取り、撮影、監査
+sample/                         結合テストで使う見本のゲーム
+tests/                          unittest の結合テスト
+tools/                          クライアント、MCP サーバー、検査
+project.godot                   見本を動かすためのプロジェクト
+```
+
+- `class_name` は利用側の全体の名前に混ざるので、使うときは `GodoTestify` を頭に付ける。付けずに済むものは `preload` で参照する
+- 利用側の警告設定が厳しくても通るように、型の警告をすべてエラーにした状態で書く
+
+## 検証
+
+`tools/check.py` が次をまとめて行い、1 つでも失敗したら 0 以外で終わる。
+
+1. 4.7 と 4.8 での構文検査、`gdformat --check`、`gdlint`
+2. 見本のゲームを 4.7 と 4.8 で起動した結合テスト（ヘッドレス）
+3. MCP サーバーへ実際に JSON-RPC を流すテスト

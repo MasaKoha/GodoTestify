@@ -1,6 +1,149 @@
 # GodoTestify
 
-Godot のゲーム画面を、AI エージェントやスクリプトから文字で読み、操作し、結果を確かめるためのアドオンと MCP サーバー。
-[UniTestify](https://github.com/MasaKoha/UniTestify)（Unity）と同じ考え方で作る Godot 版。
+Godot の UI を AI から操作し、表示とゲームの値を確かめるためのアドオンです。
+スクリーンショットだけでは分からない無効なボタン、画面外の項目、入力のフォーカスを文字で読み取ります。
+対象が複数ある場合や、別の要素に覆われている場合は、操作を止めて理由を返します。
 
-いまは最初の版を作っている。決めたことは [docs/design.md](docs/design.md) にある。
+Godot 4.7 以降の `Control` が対象です。Python は 3.9 以降の標準ライブラリだけで動きます。
+
+## 入れ方
+
+1. `addons/godotestify/` をゲームのプロジェクトへコピーします。
+2. Godot の「プロジェクト設定 → プラグイン」で GodoTestify を有効にします。自動読み込みが登録されます。
+3. ゲームの `.gitignore` に `DebugOutput/` を加えます。
+
+デバッグビルドで、起動時にメールボックスの `.enabled` がある場合だけ動きます。
+通常の起動や配布用ビルドでは、アドオンは要求を監視せず、ファイルも作りません。
+
+## MCP に登録する
+
+このリポジトリのツールを使い、`--project` に操作するゲームを指定します。
+パスは環境に合わせて置き換えてください。
+
+```sh
+claude mcp add --scope user godotestify -- python3 /path/to/GodoTestify/tools/godotestify_mcp.py --project /path/to/game --godot /Applications/Godot.app/Contents/MacOS/Godot
+```
+
+`--godot` を省く場合は環境変数 `GODOT`、なければ上記の実行ファイルを使います。
+C# のゲームには .NET 版の Godot を指定します。
+
+AI にはたとえば次のように依頼できます。
+
+> game_start でヘッドレス起動し、observe で画面を読んでください。
+> Disabled が操作できないことを確認してから、Click を押して sample.count が増えることを確かめてください。
+
+`game_start` は `.enabled` を置き、起動後に ping を待ちます。
+`*.csproj` があれば各ファイルを指定して `dotnet build` を行い、その後 `.godot` がなければ `--headless --path <project> --import` で取り込みます。
+出力は `DebugOutput/game.log` に保存します。
+同じメールボックスのゲームが応答する場合は、新しく起動しません。
+`game_stop` とサーバー終了時には、このサーバーが起動したプロセスを止め、自分で作った `.enabled` を削除します。元からあった `.enabled` は残します。
+
+## 観測の実例
+
+この見本を Godot 4.7.2 のヘッドレス起動で観測した実際の出力です。
+
+```text
+scene=Main size=960x720 focus=
+[Label] Status 「Ready」
+[Button] Click 「Count」 unchecked
+[Button] Disabled 「Disabled」 !disabled
+[Button] Covered 「Covered」 blocked:Cover
+[Button] DuplicateOne 「Duplicate」
+[Button] DuplicateTwo 「Duplicate」
+[Button] Pause 「Pause」
+[Button] Freeze 「Freeze」
+[Button] Animate 「Animate」
+[Button] Error 「Error」
+[Button] DialogButton 「Dialog」
+[Button] Switch 「Switch」
+[Button] Destroy 「Destroy」
+[LineEdit] Input 「hello」
+[LineEdit] Secret secretLength=19
+[HSlider] Slider value=20.0 min=0.0 max=100.0
+[OptionButton] Choices 「First」
+[TabBar] Tabs 「One | Two」
+[Label] Moving 「Stopped」
+[Button] Scroll/Rows/Row0 「Row 0」
+[Button] Scroll/Rows/Row1 「Row 1」
+[Button] Scroll/Rows/Row2 「Row 2」
+[Button] Scroll/Rows/Row3 「Row 3」
+[Button] Scroll/Rows/Row4 「Row 4」 [clipped]
+[Button] Scroll/Rows/Row5 「Row 5」 [clipped]
+[Button] Scroll/Rows/Row6 「Row 6」 [clipped]
+[Button] Scroll/Rows/Row7 「Row 7」 [clipped]
+[Button] Scroll/Rows/Row8 「Row 8」 [clipped]
+[Button] Scroll/Rows/Row9 「Row 9」 [clipped]
+state: sample.count=0
+state: sample.name="sample"
+state: sample.physical=0
+```
+
+各行の経路を操作対象に指定できます。
+末尾の経路や `label:Count` も、対象が一つに決まる場合に使えます。
+`!disabled` は無効、`blocked:` は前の要素が中心を覆っていること、`[clipped]` は中心が表示範囲の外にあることを示します。
+伏せ字の入力欄は文字数だけを返します。
+
+## 操作と判定
+
+MCP の `act` にはたとえば次の引数を渡します。
+
+```json
+{
+  "action": {"click": "Click"},
+  "expect": [
+    {"kind": "textVisible", "value": "Count: 1"},
+    {"kind": "state", "key": "sample.count", "op": "eq", "value": 1},
+    {"kind": "noError"}
+  ]
+}
+```
+
+複数の操作には `action` の代わりに `steps` 配列を使います。
+操作前には表示されているか、有効か、中心が表示範囲内か、前の要素に覆われていないかを確かめ、準備ができるまで待ちます。
+操作後に画面が変わり続ける場合は `ok: true, settled: false` で返します。
+判定が外れた場合は `ok: false` と `expectFailures` を返します。
+
+ゲーム側の値は次のように登録できます。登録元が消えた Callable は呼びません。
+
+```gdscript
+GodoTestify.register_state("match.seed", func() -> int: return seed)
+```
+
+```csharp
+GetNode("/root/GodoTestify").Call("register_state", "match.seed", Callable.From(() => seed));
+```
+
+`ping / ops / observe / find / act / wait / capture / logs / audit` が使えます。
+全操作と引数、判定の一覧は [設計書](docs/design.md) にあります。
+
+## コマンドで使う
+
+手動起動の場合は起動前に `.enabled` を置きます。
+
+```sh
+mkdir -p /path/to/game/DebugOutput/agent-mailbox
+touch /path/to/game/DebugOutput/agent-mailbox/.enabled
+# この後にゲームを起動する
+python3 tools/godotestify_client.py --mailbox /path/to/game/DebugOutput/agent-mailbox observe
+python3 tools/godotestify_client.py --mailbox /path/to/game/DebugOutput/agent-mailbox act '{"action":{"click":"Click"}}'
+```
+
+メールボックスは `GODOTESTIFY_MAILBOX` でも変更できます。
+応答が来ない場合は、起動前の `.enabled`、接続先、`game.log` を確認してください。
+
+## 制限と検証
+
+- 2D / 3D のゲームオブジェクト、実機は対象外です。
+- ヘッドレスでは PNG を撮れません。窓がある場合は `capture` や `capture: true` で保存し、MCP には画像データも返します。
+- 監査は文字の幅・矩形・重なりを調べます。文字の読みやすさや意図したレイアウトは画面で確認してください。
+- 座標の操作には対象名による準備待ちがありません。できるだけ経路を指定してください。
+
+```sh
+python3 tools/check.py
+```
+
+4.7 と 4.8 の構文、gdformat、gdlint、メールボックスと MCP の unittest を実行します。
+実行ファイルは `GODOT_47` と `GODOT_48` で変更できます。存在しない版は失敗にします。
+gdformat / gdlint は PATH、次に `~/Library/Python/3.9/bin` を探します。
+Godot が終了コード 0 を返しても、出力に `ERROR:` があれば失敗にします。
+

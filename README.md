@@ -32,11 +32,17 @@ AI にはたとえば次のように依頼できます。
 > game_start でヘッドレス起動し、observe で画面を読んでください。
 > Disabled が操作できないことを確認してから、Click を押して sample.count が増えることを確かめてください。
 
-`game_start` は `.enabled` を置き、起動後に ping を待ちます。
-`*.csproj` があれば各ファイルを指定して `dotnet build` を行い、その後 `.godot` がなければ `--headless --path <project> --import` で取り込みます。
-出力は `DebugOutput/game.log` に保存します。
-同じメールボックスのゲームが応答する場合は、新しく起動しません。
-`game_stop` とサーバー終了時には、このサーバーが起動したプロセスを止め、自分で作った `.enabled` を削除します。元からあった `.enabled` は残します。
+`game_start` は `.enabled` を置き、同じメールボックスで応答するゲームがあれば再接続します。
+同じメールボックスに複数のサーバーが同時に接続しても、ゲームの起動は1回だけです。
+起動中で応答がなければ、少し待ってから `game_start` を再実行してください。
+
+新規起動では各 `*.csproj` を `dotnet build` でビルドし、初回は `--headless --path <project> --import` でリソースを取り込みます。
+初回ビルドに失敗した場合も、修正後の起動で取り込みます。出力先は `DebugOutput/game.log` です。
+起動に成功するとゲームからの ping 応答を返します。
+
+`game_stop` とサーバー終了時に止めるのは、そのサーバーが起動したゲームだけです。
+再接続側を止めてもゲームは動き続けます。
+起動失敗時と停止時にはサーバーが作った `.enabled` を削除し、元からあったファイルや差し替えたファイルは残します。
 
 ## 観測の実例
 
@@ -146,4 +152,13 @@ python3 tools/check.py
 実行ファイルは `GODOT_47` と `GODOT_48` で変更できます。存在しない版は失敗にします。
 gdformat / gdlint は PATH、次に `~/Library/Python/3.9/bin` を探します。
 Godot が終了コード 0 を返しても、出力に `ERROR:` があれば失敗にします。
+
+C# の結合テストを加える場合は、検証する版の .NET 版 Godot を指定してください。
+
+```sh
+GODOT_DOTNET_47=/path/to/4.7-mono/Godot GODOT_DOTNET_48=/path/to/4.8-mono/Godot python3 tools/check.py
+```
+
+指定した版ごとに一時フォルダで C# プロジェクトを作り、初回ビルド、操作、別の MCP サーバーからの再接続と停止、ビルド失敗後の再試行を確認します。
+対応する .NET SDK が必要です。NuGet の参照先は Godot 同梱のパッケージだけです。
 

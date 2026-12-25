@@ -61,26 +61,24 @@ def request(mailbox, operation, arguments, timeout, check_alive=None):
     request_path = mailbox / f"req-{identifier}.json"
     response_path = mailbox / f"res-{identifier}.json"
     payload = {"op": operation, "args": json.dumps(arguments, ensure_ascii=False, allow_nan=False)}
-    write_atomic(request_path, payload)
-    deadline = time.monotonic() + timeout
-    while True:
-        if response_path.is_file():
-            response = json.loads(response_path.read_text(encoding="utf-8-sig"))
-            if not isinstance(response, dict) or not isinstance(response.get("ok"), bool):
-                raise ValueError("メールボックスの応答形式が不正です。")
-            response_path.unlink()
-            return response
-        if check_alive is not None:
-            try:
+    try:
+        write_atomic(request_path, payload)
+        deadline = time.monotonic() + timeout
+        while not response_path.is_file():
+            if check_alive is not None:
                 check_alive()
-            except Exception:
-                request_path.unlink(missing_ok=True)
-                raise
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            request_path.unlink(missing_ok=True)
-            raise TimeoutError(f"応答待ちがタイムアウトしました: {request_path}")
-        time.sleep(min(POLL_INTERVAL_SECONDS, remaining))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"応答待ちがタイムアウトしました: {request_path}")
+            time.sleep(min(POLL_INTERVAL_SECONDS, remaining))
+        response = json.loads(response_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(response, dict) or not isinstance(response.get("ok"), bool):
+            raise ValueError("メールボックスの応答形式が不正です。")
+        return response
+    finally:
+        # SIGTERM や破損した応答でも、後からこの操作が実行されないようにする。
+        request_path.unlink(missing_ok=True)
+        response_path.unlink(missing_ok=True)
 
 
 def main(argv=None):

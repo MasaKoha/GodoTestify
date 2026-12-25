@@ -83,6 +83,38 @@ class RecoveryTest(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(ROOT / "tools"))
 
+    def test_failed_build_releases_only_own_marker(self):
+        from unittest.mock import patch
+        from game_process import GameProcess
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / "Broken.csproj").touch()
+            marker = project / ".enabled"
+            game = GameProcess(project, "unused", project)
+            self.addCleanup(game.stop)
+            with patch("game_process.request", side_effect=TimeoutError), patch(
+                "game_process.subprocess.run", return_value=subprocess.CompletedProcess([], 1)
+            ):
+                self.assertFalse(game.start({})["ok"])
+                self.assertFalse(marker.exists())
+                marker.write_text("manual")
+                self.assertFalse(game.start({})["ok"])
+                game.stop()
+                self.assertEqual(marker.read_text(), "manual")
+
+    def test_interrupted_call_does_not_leave_queued_click(self):
+        from godotestify_client import request
+        with tempfile.TemporaryDirectory() as directory:
+            mailbox = Path(directory)
+            (mailbox / ".enabled").touch()
+
+            def terminate():
+                raise SystemExit()
+
+            with self.assertRaises(SystemExit):
+                request(mailbox, "act", {"action": {"click": "Click"}}, 10, check_alive=terminate)
+            self.assertEqual(list(mailbox.glob("req-*.json")), [])
+
     def test_short_ping_and_budget(self):
         from unittest.mock import patch
         from godotestify_mcp import Server
@@ -128,8 +160,8 @@ class RecoveryTest(unittest.TestCase):
             process.poll.return_value = None
             with patch("game_process.request", side_effect=[TimeoutError(), {"ok": True}]), patch("game_process.subprocess.run", side_effect=prepare), patch("game_process.subprocess.Popen", return_value=process):
                 self.assertTrue(game.start({"headless": True})["ok"])
-                self.assertEqual(commands[0], ["dotnet", "build", str(project / "Game.csproj")])
-                self.assertEqual(commands[1], ["godot", "--headless", "--path", str(project), "--import"])
+                self.assertEqual(commands[0], ["dotnet", "build", str(project.resolve() / "Game.csproj")])
+                self.assertEqual(commands[1], ["godot", "--headless", "--path", str(project.resolve()), "--import"])
                 game.stop()
                 self.assertFalse((mailbox / ".enabled").exists())
 

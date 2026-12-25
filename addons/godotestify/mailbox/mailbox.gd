@@ -52,6 +52,12 @@ func _process(filename: String) -> void:
 	result["op"] = operation
 	result["elapsedMs"] = Time.get_ticks_msec() - began
 	var response: String = _directory.path_join(filename.replace("req-", "res-"))
+	if FileAccess.file_exists(path):
+		_publish(path, response, result)
+	_busy = false
+
+
+func _publish(path: String, response: String, result: Dictionary[String, Variant]) -> void:
 	var stream: FileAccess = FileAccess.open(response + ".tmp", FileAccess.WRITE)
 	if stream != null:
 		if not stream.store_string(JSON.stringify(result)):
@@ -60,7 +66,12 @@ func _process(filename: String) -> void:
 		var error: Error = DirAccess.rename_absolute(response + ".tmp", response)
 		if error != OK:
 			push_error("応答を公開できません: " + error_string(error))
+	# 公開と同時にクライアントが時間切れで要求を取り消した場合は応答も残さない。
 	var removed: Error = DirAccess.remove_absolute(path)
 	if removed != OK:
-		push_error("要求を削除できません: " + error_string(removed))
-	_busy = false
+		if FileAccess.file_exists(path):
+			push_error("要求を削除できません: " + error_string(removed))
+		elif FileAccess.file_exists(response):
+			var discarded: Error = DirAccess.remove_absolute(response)
+			if discarded != OK and FileAccess.file_exists(response):
+				push_error("応答を削除できません: " + error_string(discarded))

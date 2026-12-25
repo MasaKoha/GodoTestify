@@ -114,8 +114,8 @@ func _diff(text: String) -> String:
 
 
 func _interactive(operation: String, arguments: Dictionary) -> Dictionary[String, Variant]:
-	var before: String = _describe()
 	var errors_before: int = _logs.error_count()
+	var before: String = _describe()
 	var conditions: Array[Condition] = []
 	for condition: Dictionary in arguments.get("expect", []):
 		conditions.append(Condition.new(condition))
@@ -135,14 +135,12 @@ func _interactive(operation: String, arguments: Dictionary) -> Dictionary[String
 		)
 	var deadline: int = Time.get_ticks_msec() + _integer(arguments, "timeoutMs", 5000)
 	while true:
-		var failures: Array[String] = evaluator.evaluate(
-			conditions, before, _logs.error_count() > errors_before
-		)
+		var failures: Array[String] = evaluator.evaluate(conditions, before, _logs, errors_before)
 		if failures.is_empty() or operation == "act" or Time.get_ticks_msec() >= deadline:
 			result["ok"] = failures.is_empty()
 			result["expectFailures"] = failures
 			result["message"] = "" if failures.is_empty() else "条件が成立しません: " + str(failures)
-			result["text"] = _describe()
+			result["text"] = evaluator.observation
 			return result
 		await _tree.process_frame
 	return result

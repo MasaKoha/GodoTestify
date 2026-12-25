@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://Counter.cs" id="1"]
+
+[node name="Main" type="Control"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Click" type="Button" parent="."]
+offset_left = 20.0
+offset_top = 60.0
+offset_right = 170.0
+offset_bottom = 100.0
+text = "Count"
+script = ExtResource("1")
+
+[node name="Disabled" type="Button" parent="."]
+offset_left = 190.0
+offset_top = 60.0
+offset_right = 340.0
+offset_bottom = 100.0
+text = "Disabled"
+disabled = true

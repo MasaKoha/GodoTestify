@@ -67,6 +67,12 @@ func run() -> void:
 	await process_frame
 	reason = await runner.execute(Action.new({"click": "Shifted"}), 0)
 	check(reason.is_empty() and presses == 1, "offset_canvas_click")
+	panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	shifted.grab_focus()
+	reason = await runner.execute(Action.new({"focus": "NestedButton"}), 0)
+	check(not reason.is_empty() and shifted.has_focus(), "inherited_focus_refused")
+	panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	await check_touch(shifted)
 	print("HOVERED ", root.gui_get_hovered_control())
 	await check_text_overlap(scene, observer)
 	var choices: OptionButton = OptionButton.new()
@@ -141,6 +147,20 @@ func run() -> void:
 	issues = Audit.new().inspect(observer)
 	check("文字のはみ出し: " + observer.path(label) in issues, "audit_label_settings")
 	quit(1 if failures else 0)
+
+
+func check_touch(button: Button) -> void:
+	Input.emulate_mouse_from_touch = true
+	var before: int = presses
+	var center: Vector2 = button.get_global_transform_with_canvas() * (button.size / 2)
+	for pressed: bool in [true, false]:
+		var event: InputEventScreenTouch = InputEventScreenTouch.new()
+		event.position = root.get_screen_transform() * center
+		event.pressed = pressed
+		Input.parse_input_event(event)
+		Input.flush_buffered_events()
+		await process_frame
+	check(presses == before + 1, "touch_press")
 
 
 func broken_state() -> int:

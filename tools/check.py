@@ -25,6 +25,7 @@ def main() -> int:
         print(("FAIL " if failed else "OK ") + label, flush=True)
         if failed:
             failures.append(label)
+        if failed or "unittest" in command or "tests/check_dotnet.py" in command:
             print(output, flush=True)
 
     scripts = sorted(str(path.relative_to(ROOT)) for folder in ("addons", "sample", "tests") for path in (ROOT / folder).rglob("*.gd"))
@@ -43,6 +44,10 @@ def main() -> int:
         for script in scripts:
             run(common + ["--check-only", "--script", script], suffix + " " + script)
         run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"], suffix + " unittest", dict(os.environ, GODOT=godot))
+        dotnet = os.environ.get("GODOT_DOTNET_" + suffix)
+        if dotnet:
+            version = ".".join(suffix)
+            run([sys.executable, "tests/check_dotnet.py", version, dotnet], version + " .NET")
     return 1 if failures else 0
 
 

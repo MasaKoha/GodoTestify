@@ -37,6 +37,7 @@ func dispatch(operation: String, arguments: Dictionary) -> Dictionary[String, Va
 			result.merge(
 				{
 					"project": ProjectSettings.get_setting("application/config/name", ""),
+					"pid": OS.get_process_id(),
 					"scene": str(_tree.current_scene.name) if _tree.current_scene != null else "",
 					"godot": Engine.get_version_info().string,
 					"protocolVersion": "1",

@@ -27,7 +27,7 @@ SCHEMAS = {
 ACTION_HELP = 'action または steps の各要素には操作を1つ書く。click:"経路" (button:left/right/middle, double:bool)、point:[x,y]、hover:"経路"、drag:{from:"経路"または[x,y],to:同様,ms:200}、text:"文字" + target:"経路" (append:bool)、key:"Ctrl+A"、input:"アクション名" (ms:0)、focus:"経路"、scroll:"経路" + y:符号付き回数(正=下、負=上)、scrollTo:"経路"、select:"経路" + item:"表示文字"、set:"経路" + value:数値。経路は observe の行、末尾の一部、label:表示文字を使える。複数候補は操作せず失敗。'
 EXPECT_HELP = 'expect は {kind:種類,...} の配列。textVisible/textAbsent は value:文字、exists/absent/enabled/disabled/focused/checked/unchecked は target:経路、scene は value:シーン名、state は key:登録名,op:eq/ne/lt/le/gt/ge/contains,value:比較値。changed/noError/auditClean は kind だけ。全条件の成立で成功。'
 DESCRIPTIONS = {
-    "ping": "ゲームの接続を確かめ、プロジェクト名・シーン名・Godot とプロトコルの版・headless を返す。未起動なら game_start を使う。",
+    "ping": "ゲームの接続を確かめ、PID・プロジェクト名・シーン名・Godot とプロトコルの版・headless を返す。未起動なら game_start を使う。",
     "ops": "ゲームで使える op の名前を一覧する。",
     "observe": "現在の UI を1要素1行で返す。[型] 経路 「文字」 の後に !disabled=無効、*focused=フォーカス中、checked/unchecked=切り替え状態、blocked:経路=前の要素で中心が覆われている、[clipped]=中心が表示範囲外、hidden=非表示(scope:allのみ)。secretLength は伏せ字欄の文字数。state:登録名=値はゲーム側の登録値。経路を act の対象に使える。",
     "find": "表示文字の部分一致(label)と Godot の型名(kind)で UI を絞り込む。両方を指定すると両条件に合う要素を返す。",
@@ -36,7 +36,7 @@ DESCRIPTIONS = {
     "capture": "窓あり起動の画面を2フレーム描画後、メールボックス内 shots/ に PNG 保存する。path,width,height,blank と画像を返す。blank はほぼ1色。ヘッドレスでは失敗する。",
     "logs": "ゲームの print・WARNING:・ERROR: の末尾を返す。level:error はエラーだけ。警告は noError の失敗に数えない。",
     "audit": "見えている UI の文字のはみ出し、画面外、同じウィンドウの文字の重なりを返す。スクロール内の見えていない行は対象外。",
-    "game_start": "対象プロジェクトを起動し ping を待つ。headless:true(既定)は窓なしで入力と観測を検査するときに使う。撮影する場合は headless:false で窓を開く。C# は対象 csproj を先に dotnet build し、必要なら import する。既に応答するゲームがあれば接続する。ログは DebugOutput/game.log。",
+    "game_start": "対象プロジェクトを起動し ping を待つ。headless:true(既定)は窓なしで入力と観測を検査するときに使う。撮影する場合は headless:false で窓を開く。C# は対象 csproj を先に dotnet build し、必要なら import する。既に応答するゲームがあれば接続する。ログは DebugOutput/game.log。別のメールボックスを指定すると game-<識別子>.log。",
     "game_stop": "このサーバーが起動したゲームを止め、自分で作った .enabled を削除する。接続しただけのゲームは止めない。",
 }
 FIELD_HELP = {

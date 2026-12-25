@@ -33,6 +33,10 @@ def main() -> int:
         executable = shutil.which(name) or str(Path.home() / "Library/Python/3.9/bin" / name)
         run([executable] + (["--check"] if name == "gdformat" else []) + scripts, name)
     for suffix, default in (("47", "/Applications/Godot.app/Contents/MacOS/Godot"), ("48", "/Applications/Godot-4.8.app/Contents/MacOS/Godot")):
+        version = ".".join(suffix)
+        dotnet = os.environ.get("GODOT_DOTNET_" + suffix)
+        if not dotnet:
+            print(f"SKIP {version} .NET (GODOT_DOTNET_{suffix} 未指定)", flush=True)
         godot = os.environ.get("GODOT_" + suffix, default)
         if not Path(godot).is_file():
             failures.append(godot)
@@ -44,9 +48,7 @@ def main() -> int:
         for script in scripts:
             run(common + ["--check-only", "--script", script], suffix + " " + script)
         run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"], suffix + " unittest", dict(os.environ, GODOT=godot))
-        dotnet = os.environ.get("GODOT_DOTNET_" + suffix)
         if dotnet:
-            version = ".".join(suffix)
             run([sys.executable, "tests/check_dotnet.py", version, dotnet], version + " .NET")
     return 1 if failures else 0
 

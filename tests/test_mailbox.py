@@ -3,12 +3,15 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -172,6 +175,93 @@ class ProcessTest(unittest.TestCase):
         self.addCleanup(game.stop)
         return game
 
+    def test_reused_pid_and_logs_in_separate_mailboxes(self):
+        first = self.game(self.mailbox / "a")
+        second = self.game(self.mailbox / "b")
+        began = time.time() - 1
+        result = first.start({})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["pid"], first.process.pid)
+        with first.log_path.open("a") as stream:
+            stream.write("only-first\n")
+        second.mailbox.mkdir()
+        # 同じ実行ファイルの生きている PID を、開始時刻より古い登録に割り当てる。
+        stale = second.mailbox / f".game-{first.process.pid}-{'a' * 32}"
+        stale.touch()
+        os.utime(stale, (began, began))
+        unrelated = second.mailbox / ".game-old-backup"
+        unrelated.touch()
+        result = second.start({})
+        self.assertTrue(result["ok"], result)
+        self.assertNotEqual(result["pid"], first.process.pid)
+        self.assertTrue(unrelated.exists())
+        self.assertNotEqual(first.log_path, second.log_path)
+        self.assertNotIn("only-first", second.log_path.read_text())
+        self.assertIn("only-first", first.log_path.read_text())
+        second.stop()
+        self.assertEqual(request(first.mailbox, "ping", {}, 2)["pid"], first.process.pid)
+        first.process.terminate()
+        first.process.wait(timeout=5)
+        with self.assertRaisesRegex(RuntimeError, "only-first"):
+            first.check_alive()
+
+    def test_parallel_mailboxes_and_repeated_start_stop(self):
+        games = [self.game(self.mailbox / name) for name in ("a", "b")]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda game: game.start({}), games))
+            self.assertTrue(all(result["ok"] for result in results), results)
+            first, second = games
+            child = first.process
+            results = list(pool.map(first.start, [{}, {}]))
+            self.assertTrue(all(result["ok"] for result in results), results)
+            self.assertIs(first.process, child)
+            results = list(pool.map(lambda _: first.stop(), range(2)))
+            self.assertTrue(all(result["ok"] for result in results), results)
+            self.assertIsNotNone(child.poll())
+            self.assertTrue(first.start({})["ok"])
+            for game in games:
+                self.assertEqual(request(game.mailbox, "ping", {}, 2)["pid"], game.process.pid)
+
+    def test_foreign_ping_does_not_confirm_launch(self):
+        manual = self.manual_game()
+        game = self.game(self.mailbox / "other")
+        response = request(self.mailbox, "ping", {}, 2)
+        with patch("game_process.request", side_effect=[TimeoutError(), response]):
+            result = game.start({})
+        self.assertFalse(result["ok"], result)
+        self.assertIsNone(game.process)
+        self.assertEqual(request(self.mailbox, "ping", {}, 2)["pid"], manual.pid)
+
+    def test_peer_retries_lock_during_owner_stop(self):
+        from game_process import claim_launch
+        owner, peer = self.game(self.mailbox), self.game(self.mailbox)
+        self.assertTrue(owner.start({})["ok"])
+        stopping = threading.Event()
+        attempted = threading.Event()
+        wait = owner.process.wait
+
+        def finish_stop(timeout):
+            code = wait(timeout=timeout)
+            stopping.set()
+            attempted.wait(timeout=3)
+            return code
+
+        def claim(*args):
+            locked = claim_launch(*args)
+            if locked is None:
+                attempted.set()
+            return locked
+
+        with patch.object(owner.process, "wait", side_effect=finish_stop), ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(owner.stop)
+            self.assertTrue(stopping.wait(timeout=3))
+            with patch("game_process.claim_launch", side_effect=claim):
+                result = peer.start({})
+            self.assertTrue(pending.result()["ok"])
+            self.assertTrue(attempted.is_set())
+            self.assertTrue(result["ok"], result)
+        self.assertEqual(request(self.mailbox, "ping", {}, 2)["pid"], peer.process.pid)
+
     def test_simultaneous_start_has_one_owner(self):
         mailbox = self.mailbox
         games = [self.game(mailbox), self.game(mailbox)]
@@ -200,18 +290,51 @@ class ProcessTest(unittest.TestCase):
         self.check_busy_game(mailbox, peer)
         self.assertIsNone(owner.process.poll())
 
-    def test_busy_manual_game_is_not_started_twice(self):
+    def manual_game(self, project=ROOT, wait=True):
         mailbox = self.mailbox
-        marker = mailbox / ".enabled"
-        marker.touch()
+        (mailbox / ".enabled").touch()
         manual = subprocess.Popen(
-            [GODOT, "--headless", "--path", str(ROOT), "--log-file", str(mailbox / "manual.log")],
+            [GODOT, "--headless", "--path", str(project), "--log-file", str(mailbox / "manual.log")],
             env=dict(os.environ, GODOTESTIFY_MAILBOX=str(mailbox)), stdout=subprocess.DEVNULL,
             stderr=subprocess.STDOUT)
         self.addCleanup(manual.wait, timeout=5)
         self.addCleanup(manual.terminate)
+        if wait:
+            wait_for_game(mailbox)
+        return manual
+
+    def test_manual_start_during_synchronous_load(self):
+        from game_process import GameProcess
+        project = self.mailbox / "project"
+        shutil.copytree(ROOT / "addons", project / "addons")
+        (project / "project.godot").write_text(
+            'config_version=5\n[application]\nrun/main_scene="res://load.tscn"\n'
+            '[autoload]\nGodoTestify="*res://addons/godotestify/godotestify.gd"\n')
+        (project / "load.tscn").write_text(
+            '[gd_scene format=3]\n[ext_resource type="Script" path="res://load.gd" id="1"]\n'
+            '[node name="Load" type="Node"]\nscript = ExtResource("1")\n')
+        (project / "load.gd").write_text(
+            'extends Node\nfunc _ready() -> void:\n'
+            '\tFileAccess.open("res://loading", FileAccess.WRITE).close()\n'
+            '\tOS.delay_msec(1200)\n')
+        manual = self.manual_game(project, wait=False)
+        deadline = time.monotonic() + 5
+        while not (project / "loading").exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertTrue((project / "loading").exists())
+        peer = GameProcess(project, GODOT, self.mailbox)
+        self.addCleanup(peer.stop)
+        result = peer.start({})
+        self.assertTrue(result["ok"], result)
+        self.assertIsNone(peer.process)
+        peer.stop()
+        self.assertEqual(request(self.mailbox, "ping", {}, 2)["pid"], manual.pid)
+
+    def test_busy_manual_game_is_not_started_twice(self):
+        mailbox = self.mailbox
+        marker = mailbox / ".enabled"
+        manual = self.manual_game()
         peer = self.game(mailbox)
-        wait_for_game(mailbox)
         self.assertTrue(peer.start({})["ok"])
         self.assertIsNone(peer.process)
         peer.stop()
@@ -222,11 +345,52 @@ class ProcessTest(unittest.TestCase):
         self.assertTrue(peer.start({})["ok"])
         self.assertIsNone(peer.process)
         self.assertTrue(request(mailbox, "ping", {}, 1)["ok"])
-        peer.stop()
+        self.check_busy_game(mailbox, peer, removed_on_stop=True)
         self.assertFalse(marker.exists())
         self.assertIsNone(manual.poll())
 
-    def check_busy_game(self, mailbox, peer):
+    def test_restart_after_manual_exit_with_recreated_marker(self):
+        manual = self.manual_game()
+        (self.mailbox / ".enabled").unlink()
+        peer = self.game(self.mailbox)
+        self.assertTrue(peer.start({})["ok"])
+        self.assertIsNone(peer.process)
+        manual.terminate()
+        manual.wait(timeout=5)
+        result = peer.start({})
+        self.assertTrue(result["ok"], result)
+        self.assertIsNotNone(peer.process)
+
+    def test_peer_restarts_after_manual_exit_while_attached_server_idle(self):
+        manual = self.manual_game()
+        (self.mailbox / ".enabled").unlink()
+        attached, peer = self.game(self.mailbox), self.game(self.mailbox)
+        self.assertTrue(attached.start({})["ok"])
+        self.assertTrue(attached.owns_enabled)
+        manual.terminate()
+        manual.wait(timeout=5)
+        result = peer.start({})
+        self.assertTrue(result["ok"], result)
+        attached.stop()
+        self.assertEqual(request(self.mailbox, "ping", {}, 2)["pid"], peer.process.pid)
+
+    @unittest.skipUnless(os.name == "posix", "SIGSTOP が必要")
+    def test_suspended_manual_game_without_request(self):
+        manual = self.manual_game()
+        peer = self.game(self.mailbox)
+        manual.send_signal(signal.SIGSTOP)
+        try:
+            self.assertFalse(list(self.mailbox.glob("req-*.json")))
+            result = peer.start({})
+            self.assertIsNone(peer.process, result)
+            self.assertFalse(result["ok"])
+            peer.stop()
+        finally:
+            manual.send_signal(signal.SIGCONT)
+        self.assertIsNone(manual.poll())
+        self.assertTrue(request(self.mailbox, "ping", {}, 2)["ok"])
+
+    def check_busy_game(self, mailbox, peer, removed_on_stop=False):
         wait = {"expect": [{"kind": "exists", "target": "Missing"}], "timeoutMs": 1300}
         with ThreadPoolExecutor(max_workers=1) as pool:
             pending = pool.submit(request, mailbox, "wait", wait, 4)
@@ -240,7 +404,20 @@ class ProcessTest(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             self.assertFalse(pending.result()["ok"])
         peer.stop()
-        self.assertTrue(request(mailbox, "ping", {}, 1)["ok"])
+        if not removed_on_stop:
+            self.assertTrue(request(mailbox, "ping", {}, 1)["ok"])
+
+    def test_restart_while_owner_idle(self):
+        owner, peer = self.game(self.mailbox), self.game(self.mailbox)
+        self.assertTrue(owner.start({})["ok"])
+        child = owner.process
+        child.terminate()
+        child.wait(timeout=5)
+        result = peer.start({})
+        self.assertTrue(result["ok"], result)
+        self.assertIsNotNone(peer.process)
+        owner.stop()
+        self.assertTrue(request(self.mailbox, "ping", {}, 2)["ok"])
 
     def test_restart_after_owner_detects_exit(self):
         mailbox = self.mailbox
@@ -282,7 +459,7 @@ class ProcessTest(unittest.TestCase):
                 self.assertIsNone(observer.process)
                 observer.stop()
                 self.assertIsNone(owned.poll())
-                self.assertTrue((ROOT / "DebugOutput/game.log").exists())
+                self.assertTrue(owner.log_path.is_file())
             finally:
                 owner.stop()
             self.assertIsNotNone(owned.poll())
@@ -322,6 +499,7 @@ class RegressionTest(unittest.TestCase):
     def test_godot_regressions(self):
         result = subprocess.run([GODOT, "--headless", "--path", str(ROOT), "--log-file", str(ROOT / "DebugOutput/regression.log"), "--script", "tests/regression.gd"], capture_output=True, text=True, timeout=20)
         self.assertIn("PASS state_error_recovery", result.stdout, result.stdout + result.stderr)
+        self.assertIn("PASS no_error_after_eviction", result.stdout, result.stdout + result.stderr)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_timeout_removes_request(self):

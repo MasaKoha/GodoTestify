@@ -4,6 +4,8 @@ const Observer = preload("res://addons/godotestify/observation/observer.gd")
 const Runner = preload("res://addons/godotestify/actions/action_runner.gd")
 const Action = preload("res://addons/godotestify/actions/action_spec.gd")
 const Logs = preload("res://addons/godotestify/diagnostics/log_buffer.gd")
+const Condition = preload("res://addons/godotestify/expectations/condition_spec.gd")
+const Evaluator = preload("res://addons/godotestify/expectations/evaluator.gd")
 const Audit = preload("res://addons/godotestify/diagnostics/audit.gd")
 const Registry = preload("res://addons/godotestify/diagnostics/state_registry.gd")
 var failures: int = 0
@@ -72,6 +74,13 @@ func run() -> void:
 	reason = await runner.execute(Action.new({"focus": "NestedButton"}), 0)
 	check(not reason.is_empty() and shifted.has_focus(), "inherited_focus_refused")
 	panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	var child: Button = Button.new()
+	button.add_child(child)
+	var delegated: Error = button.focus_entered.connect(child.grab_focus, CONNECT_ONE_SHOT)
+	assert(delegated == OK)
+	reason = await runner.execute(Action.new({"focus": "NestedButton"}), 0)
+	check(not reason.is_empty() and child.has_focus(), "delegated_focus_refused")
+	child.queue_free()
 	await check_touch(shifted)
 	print("HOVERED ", root.gui_get_hovered_control())
 	await check_text_overlap(scene, observer)
@@ -116,6 +125,7 @@ func run() -> void:
 	push_warning("regression warning")
 	check(logs.error_count() == 0 and "WARNING:" in logs.tail(10, false), "warning_not_error")
 	OS.remove_logger(logs)
+	check_log_rollover(observer)
 	var registry: Registry = Registry.new()
 	registry.register_state("broken", broken_state)
 	var values: Dictionary[String, Variant] = registry.snapshot()
@@ -147,6 +157,25 @@ func run() -> void:
 	issues = Audit.new().inspect(observer)
 	check("文字のはみ出し: " + observer.path(label) in issues, "audit_label_settings")
 	quit(1 if failures else 0)
+
+
+func check_log_rollover(observer: Observer) -> void:
+	var logs: Logs = Logs.new()
+	var evaluator: Evaluator = Evaluator.new(observer, Registry.new(), self)
+	var conditions: Array[Condition] = [Condition.new({"kind": "noError"})]
+	logs._log_message("old", true)
+	for index: int in range(999):
+		logs._log_message(str(index), false)
+	var before: int = logs.error_count()
+	# 古いエラーが新しいエラーで押し出され、残っているエラーの件数は変わらない。
+	logs._log_message("new", true)
+	check(logs.tail(1000, true) == "ERROR: new", "old_error_evicted")
+	check(before == 1 and logs.error_count() == 2, "error_count_is_cumulative")
+	check(evaluator.evaluate(conditions, "", logs, before).size() == 1, "no_error_detects_new")
+	before = logs.error_count()
+	for index: int in range(1000):
+		logs._log_message(str(index), false)
+	check(evaluator.evaluate(conditions, "", logs, before).is_empty(), "no_error_after_eviction")
 
 
 func check_touch(button: Button) -> void:

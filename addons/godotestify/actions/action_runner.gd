@@ -78,9 +78,14 @@ func _apply(action: Action, control: Control) -> String:
 		Action.Kind.HOVER:
 			_sender.hover(viewport, center)
 		Action.Kind.FOCUS:
-			if control.focus_mode not in [Control.FOCUS_CLICK, Control.FOCUS_ALL]:
+			if (
+				control.get_focus_mode_with_override()
+				not in [Control.FOCUS_CLICK, Control.FOCUS_ALL]
+			):
 				return "フォーカスを受けない要素です"
 			control.grab_focus()
+			if viewport.gui_get_focus_owner() != control:
+				return "フォーカスを移せませんでした"
 		Action.Kind.TEXT:
 			var value: String = action.text
 			if control is LineEdit:

@@ -168,8 +168,9 @@ func _action(action: Dictionary) -> String:
 		if not error.is_empty():
 			return error
 		for endpoint: String in ["from", "to"]:
-			if not drag.has(endpoint) or not (drag[endpoint] is String or _point(drag[endpoint])):
-				return "drag の必須 from/to: String または [number, number]"
+			var value: Variant = drag.get(endpoint)
+			if not ((value is String and value != "") or _point(value)):
+				return "drag の必須 from/to: 空でない経路または [number, number]"
 	if name == "key":
 		var chord: String = action.key
 		var parts: PackedStringArray = chord.split("+")

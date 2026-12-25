@@ -5,6 +5,8 @@ const Observer = preload("../observation/observer.gd")
 const Element = preload("../observation/element.gd")
 const Registry = preload("../diagnostics/state_registry.gd")
 const Audit = preload("../diagnostics/audit.gd")
+const LogBuffer = preload("../diagnostics/log_buffer.gd")
+var observation: String
 var _observer: Observer
 var _registry: Registry
 var _tree: SceneTree
@@ -16,7 +18,9 @@ func _init(observer: Observer, registry: Registry, tree: SceneTree) -> void:
 	_tree = tree
 
 
-func evaluate(conditions: Array[Condition], before: String, errors: bool) -> Array[String]:
+func evaluate(
+	conditions: Array[Condition], before: String, logs: LogBuffer, errors_before: int
+) -> Array[String]:
 	var failures: Array[String] = []
 	var visible: String = _observer.describe()
 	var states: Dictionary[String, Variant] = _registry.snapshot()
@@ -24,6 +28,7 @@ func evaluate(conditions: Array[Condition], before: String, errors: bool) -> Arr
 	state_keys.sort()
 	for state_key: String in state_keys:
 		visible += "\nstate: %s=%s" % [state_key, JSON.stringify(states[state_key])]
+	observation = visible
 	for condition: Condition in conditions:
 		var passed: bool = false
 		var actual: String = visible
@@ -40,7 +45,7 @@ func evaluate(conditions: Array[Condition], before: String, errors: bool) -> Arr
 			Condition.Kind.CHANGED:
 				passed = before != visible
 			Condition.Kind.NO_ERROR:
-				passed = not errors
+				passed = logs.error_count() == errors_before
 			Condition.Kind.AUDIT_CLEAN:
 				var issues: Array[String] = Audit.new().inspect(_observer)
 				actual = str(issues)

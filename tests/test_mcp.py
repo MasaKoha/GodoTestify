@@ -15,6 +15,42 @@ from game_process import run_import
 
 
 class ImportTest(unittest.TestCase):
+    def test_retry_after_incomplete_import(self):
+        from unittest.mock import patch
+        from game_process import GameProcess
+        for csharp in (False, True):
+            with self.subTest(csharp=csharp), tempfile.TemporaryDirectory() as directory:
+                project = Path(directory)
+                if csharp:
+                    (project / "Game.csproj").touch()
+                game = GameProcess(project, "unused", project / "box")
+                self.addCleanup(game.stop)
+                imports = []
+
+                def prepare(command, **options):
+                    if "--import" not in command:
+                        return subprocess.CompletedProcess(command, 0)
+                    imports.append(command)
+                    (project / ".godot/imported").mkdir(parents=True, exist_ok=True)
+                    if len(imports) == 2:
+                        raise subprocess.TimeoutExpired(command, 180)
+                    return subprocess.CompletedProcess(command, int(len(imports) == 1))
+
+                pending = project / "DebugOutput/.import-pending"
+                with patch("game_process.request", side_effect=TimeoutError), patch(
+                    "game_process.subprocess.run", side_effect=prepare
+                ), patch("game_process.subprocess.Popen", side_effect=OSError("起動前で検証終了")) as launch:
+                    self.assertFalse(game.start({})["ok"])
+                    self.assertFalse(game.start({})["ok"])
+                    self.assertEqual(len(imports), 2)
+                    self.assertTrue(pending.exists())
+                    launch.assert_not_called()
+                    game.start({})
+                    self.assertFalse(pending.exists())
+                    game.start({})
+                self.assertEqual(len(imports), 3)
+                self.assertEqual(launch.call_count, 2)
+
     def test_import_is_retried_once_only_after_crash(self):
         for first_exit, expected_runs in (("os.abort()", 2), ("sys.exit(1)", 1), ("sys.exit(0)", 1)):
             with self.subTest(first_exit), tempfile.TemporaryDirectory() as directory:
@@ -83,6 +119,38 @@ class RecoveryTest(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(ROOT / "tools"))
 
+    def test_failed_build_releases_only_own_marker(self):
+        from unittest.mock import patch
+        from game_process import GameProcess
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / "Broken.csproj").touch()
+            marker = project / ".enabled"
+            game = GameProcess(project, "unused", project)
+            self.addCleanup(game.stop)
+            with patch("game_process.request", side_effect=TimeoutError), patch(
+                "game_process.subprocess.run", return_value=subprocess.CompletedProcess([], 1)
+            ):
+                self.assertFalse(game.start({})["ok"])
+                self.assertFalse(marker.exists())
+                marker.write_text("manual")
+                self.assertFalse(game.start({})["ok"])
+                game.stop()
+                self.assertEqual(marker.read_text(), "manual")
+
+    def test_interrupted_call_does_not_leave_queued_click(self):
+        from godotestify_client import request
+        with tempfile.TemporaryDirectory() as directory:
+            mailbox = Path(directory)
+            (mailbox / ".enabled").touch()
+
+            def terminate():
+                raise SystemExit()
+
+            with self.assertRaises(SystemExit):
+                request(mailbox, "act", {"action": {"click": "Click"}}, 10, check_alive=terminate)
+            self.assertEqual(list(mailbox.glob("req-*.json")), [])
+
     def test_short_ping_and_budget(self):
         from unittest.mock import patch
         from godotestify_mcp import Server
@@ -124,12 +192,13 @@ class RecoveryTest(unittest.TestCase):
                 kwargs["stdout"].write("ERROR: text is not an exit status\n")
                 kwargs["stdout"].flush()
                 return Mock(returncode=0)
-            process = Mock()
+            process = Mock(pid=123)
             process.poll.return_value = None
-            with patch("game_process.request", side_effect=[TimeoutError(), {"ok": True}]), patch("game_process.subprocess.run", side_effect=prepare), patch("game_process.subprocess.Popen", return_value=process):
+            with patch("game_process.request", side_effect=[TimeoutError(), {"ok": True, "pid": process.pid}]), patch("game_process.subprocess.run", side_effect=prepare), patch("game_process.subprocess.Popen", return_value=process):
                 self.assertTrue(game.start({"headless": True})["ok"])
-                self.assertEqual(commands[0], ["dotnet", "build", str(project / "Game.csproj")])
-                self.assertEqual(commands[1], ["godot", "--headless", "--path", str(project), "--import"])
+                self.assertEqual(commands[0], ["dotnet", "build", str(project.resolve() / "Game.csproj")])
+                self.assertEqual(commands[1], ["godot", "--headless", "--path", str(project.resolve()), "--import"])
+                self.assertFalse((project / "DebugOutput/.import-pending").exists())
                 game.stop()
                 self.assertFalse((mailbox / ".enabled").exists())
 
@@ -144,8 +213,8 @@ class RecoveryTest(unittest.TestCase):
             mailbox.mkdir()
             (mailbox / ".enabled").touch()
             (project / "DebugOutput").mkdir()
-            (project / "DebugOutput/game.log").write_text("crash-tail")
             game = GameProcess(project, "unused", mailbox)
+            game.log_path.write_text("crash-tail")
             game.process = Mock()
             game.process.poll.side_effect = [None, -11]
             began = time.monotonic()
